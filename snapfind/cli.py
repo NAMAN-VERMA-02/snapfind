@@ -9,7 +9,7 @@ from pathlib import Path
 
 from snapfind import __version__, db
 
-COMMANDS = {"index", "search", "watch", "serve", "forget", "reset"}
+COMMANDS = {"index", "search", "watch", "ui", "serve", "forget", "reset"}
 AUTO_UPDATE_LIMIT = 20  # before a search, OCR at most this many new screenshots
 
 
@@ -100,10 +100,10 @@ def cmd_watch(con, args) -> int:
         return 0
 
 
-def cmd_serve(con, args) -> int:
+def cmd_ui(con, args) -> int:
     from snapfind import web
 
-    web.serve(con, args.port)
+    web.serve(con, args.port, open_browser=not args.no_open)
     return 0
 
 
@@ -158,9 +158,10 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--every", type=float, default=5.0, help="seconds between scans")
     s.set_defaults(fn=cmd_watch)
 
-    s = sub.add_parser("serve", help="local web UI on 127.0.0.1")
+    s = sub.add_parser("ui", aliases=["serve"], help="local web UI on 127.0.0.1")
     s.add_argument("--port", type=int, default=8765)
-    s.set_defaults(fn=cmd_serve)
+    s.add_argument("--no-open", action="store_true", help="don't open the browser")
+    s.set_defaults(fn=cmd_ui)
 
     s = sub.add_parser("forget", help="remove a file or folder from the index and skip it")
     s.add_argument("path")
