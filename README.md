@@ -46,7 +46,7 @@ snapfind index                      # OCR your Screenshots folder (newest first,
 snapfind index D:\phone-export      # add another folder, e.g. an Android export; it is remembered
 snapfind "wifi password"            # search (shorthand for: snapfind search ...)
 snapfind "port already in use" --mode keyword -n 5
-snapfind serve                      # local web UI at http://127.0.0.1:8765
+snapfind ui                         # local web UI at http://127.0.0.1:8765 (also: snapfind serve)
 snapfind watch                      # keep indexing new screenshots as you take them
 snapfind forget D:\phone-export\private   # drop from the index and skip from now on
 ```
@@ -122,7 +122,7 @@ The laptop run happened while several other heavy jobs had the CPU pinned and th
 ## Privacy
 
 The index (`%LOCALAPPDATA%\snapfind\index.db`) holds the text of your screenshots in plain SQLite. That's the same exposure as the screenshots themselves, but easier to search, so treat it like them.
-`snapfind forget PATH`, `--exclude GLOB` and `snapfind reset` remove things. The web UI listens only on 127.0.0.1, rejects other `Host` headers (which blocks DNS rebinding), and serves images only by their index id, never by path.
+`snapfind forget PATH`, `--exclude GLOB` and `snapfind reset` remove things. The web UI (`snapfind ui`) listens only on 127.0.0.1, requires a random per-run token on every API call, rejects other `Host` headers (which blocks DNS rebinding), loads no external fonts or scripts, and serves images only by their index id, never by path. "Open folder" works only for paths in the index.
 
 ## Limitations
 

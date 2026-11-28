@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- `snapfind ui`: a redesigned local web UI (thumbnail contact sheet, side panel, token-protected API). `snapfind serve` still works as an alias.
+
 ## 0.1.0 (2026-11-10)
 
 First release.
