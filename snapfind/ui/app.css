@@ -435,7 +435,7 @@ body.is-focus .block.is-near { filter: saturate(0.8) brightness(0.98); }
    60 paper / 30 ink / 10 teal, with one red ring as the pop */
 .hero {
   position: relative; isolation: isolate; overflow: hidden;
-  margin-bottom: var(--gap, 22px); padding: clamp(36px, 6vw, 72px) clamp(22px, 4vw, 56px) clamp(150px, 16vw, 190px);
+  margin-bottom: var(--gap, 22px); padding: clamp(32px, 4.4vw, 60px) clamp(22px, 4vw, 56px);
   border-radius: 28px 28px 6px 6px; background: var(--block); border: 1px solid var(--teal-edge);
 }
 .hero[hidden] { display: none; }
@@ -470,7 +470,7 @@ body.is-focus .block.is-near { filter: saturate(0.8) brightness(0.98); }
 .hero-cta .btn.solid::before { background: var(--teal-ink); }
 
 /* screenshots breaking out of the bottom edge */
-.hero-prints { position: absolute; right: clamp(-10px, 3vw, 56px); bottom: -46px; width: min(470px, 62%); height: 230px; }
+.hero-prints { position: absolute; right: clamp(24px, 6vw, 110px); bottom: -34px; width: min(420px, 40%); height: 210px; }
 .print {
   position: absolute; bottom: 0; width: 46%; aspect-ratio: 3 / 4; padding: 14px 12px;
   background: #fff; border: 1px solid var(--edge); border-radius: 3px;
