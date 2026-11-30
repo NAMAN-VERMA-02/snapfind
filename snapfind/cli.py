@@ -9,7 +9,7 @@ from pathlib import Path
 
 from snapfind import __version__, db
 
-COMMANDS = {"index", "search", "watch", "serve", "forget", "reset"}
+COMMANDS = {"index", "search", "watch", "ui", "serve", "forget", "reset"}
 AUTO_UPDATE_LIMIT = 20  # before a search, OCR at most this many new screenshots
 
 
@@ -100,10 +100,10 @@ def cmd_watch(con, args) -> int:
         return 0
 
 
-def cmd_serve(con, args) -> int:
+def cmd_ui(con, args) -> int:
     from snapfind import web
 
-    web.serve(con, args.port)
+    web.serve(con, args.port, open_browser=not args.no_open, demo=args.demo)
     return 0
 
 
@@ -158,9 +158,12 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--every", type=float, default=5.0, help="seconds between scans")
     s.set_defaults(fn=cmd_watch)
 
-    s = sub.add_parser("serve", help="local web UI on 127.0.0.1")
+    s = sub.add_parser("ui", aliases=["serve"], help="local web UI on 127.0.0.1")
     s.add_argument("--port", type=int, default=8765)
-    s.set_defaults(fn=cmd_serve)
+    s.add_argument("--no-open", action="store_true", help="don't open the browser")
+    s.add_argument("--demo", action="store_true",
+                   help="try 24 made-up screenshots in a temp folder; your index stays closed")
+    s.set_defaults(fn=cmd_ui)
 
     s = sub.add_parser("forget", help="remove a file or folder from the index and skip it")
     s.add_argument("path")
@@ -188,11 +191,11 @@ def main(argv: list[str] | None = None) -> int:
         if hasattr(stream, "reconfigure"):
             stream.reconfigure(encoding="utf-8", errors="replace")
     args = build_parser().parse_args(default_to_search(sys.argv[1:] if argv is None else argv))
-    con = db.connect(args.db)
+    con = None if getattr(args, "demo", False) else db.connect(args.db)
     try:
         return args.fn(con, args)
     finally:
         try:
             con.close()
-        except Exception:
+        except Exception:  # also covers con being None in demo mode
             pass
