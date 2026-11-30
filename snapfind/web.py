@@ -9,7 +9,9 @@ import io
 import json
 import os
 import secrets
+import shutil
 import sys
+import tempfile
 import threading
 import time
 import webbrowser
@@ -17,7 +19,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlparse
 
-from snapfind import indexer, search
+from snapfind import db, indexer, search
 from snapfind.dates import _FILENAME_DATE
 
 UI_DIR = Path(__file__).parent / "ui"
@@ -43,10 +45,56 @@ def taken_date(path: str, mtime: float) -> str:
     return f"{m[1]}-{m[2]}-{m[3]}" if m else time.strftime("%Y-%m-%d", time.localtime(mtime))
 
 
+class Cancelled(Exception):
+    pass
+
+
 def make_handler(con, port: int, token: str = ""):
     lock = threading.Lock()  # one sqlite connection, shared by the server's threads
-    allowed_hosts = {f"127.0.0.1:{port}", f"localhost:{port}"}
+    ctx = {"port": port, "demo": False, "dir": None, "real": None}
+    job = {"state": "idle", "done": 0, "total": 0, "error": "", "cancel": False}
+    job_lock = threading.Lock()
     thumbs: dict[tuple[int, float], bytes] = {}
+
+    def start_demo() -> None:
+        """Switch this server to a throwaway copy of the demo data. Writes stay in a temp folder."""
+        nonlocal con
+        from snapfind import demo
+
+        with lock:
+            if ctx["demo"]:
+                return
+            d = Path(tempfile.mkdtemp(prefix="snapfind-demo-"))
+            demo_con = demo.build(d)
+            ctx.update(real=con, demo=True, dir=d)
+            con = demo_con
+            thumbs.clear()
+
+    def cleanup() -> None:
+        if ctx["dir"]:
+            if ctx["demo"]:
+                con.close()
+            shutil.rmtree(ctx["dir"], ignore_errors=True)
+            ctx["dir"] = None
+
+    def run_index(path: str) -> None:
+        own = db.connect(path)  # the shared connection stays free for searches
+
+        def progress(i, total, _secs):
+            job.update(done=i, total=total)
+            if job["cancel"]:
+                raise Cancelled
+
+        try:
+            indexer.update(own, progress=progress)
+            job["state"] = "done"
+        except Cancelled:
+            own.commit()  # keep what was indexed; the next run resumes
+            job["state"] = "cancelled"
+        except Exception as e:
+            job.update(state="error", error=str(e))
+        finally:
+            own.close()
 
     def row(rid):
         return con.execute("SELECT path, mtime FROM images WHERE id=?", (rid,)).fetchone()
@@ -101,7 +149,7 @@ def make_handler(con, port: int, token: str = ""):
         def _guard(self, api: bool) -> bool:
             # The Host check blocks DNS rebinding: a web page can't read results through
             # another hostname. The token keeps other local processes and pages out of /api.
-            if self.headers.get("Host") not in allowed_hosts:
+            if self.headers.get("Host") not in (f"127.0.0.1:{ctx['port']}", f"localhost:{ctx['port']}"):
                 self._send(403, b"forbidden host", "text/plain")
                 return False
             if api and not (token and hmac.compare_digest(self.headers.get("X-Token", ""), token)):
@@ -121,14 +169,15 @@ def make_handler(con, port: int, token: str = ""):
             if url.path == "/api/state":
                 with lock:
                     (n,) = con.execute("SELECT count(*) FROM images").fetchone()
-                return self._json({"count": n, "mode": "hybrid", "modes": MODES,
+                return self._json({"count": n, "demo": ctx["demo"], "mode": "hybrid", "modes": MODES,
                                    "command": "snapfind index <folder>"})
             if url.path == "/api/search":
                 q, mode = arg("q").strip(), arg("mode", "hybrid")
                 mode = mode if mode in MODES else "hybrid"
                 t = time.perf_counter()
                 with lock:
-                    indexer.update(con, limit=20)
+                    if not ctx["demo"]:  # a demo session never scans the real folders
+                        indexer.update(con, limit=20)
                     hits = [item(h) for h in search.search(con, q, n=PAGE, mode=mode)] if q else []
                 return self._json({"hits": hits, "ms": round((time.perf_counter() - t) * 1000)})
             if url.path == "/api/recent":
@@ -149,6 +198,8 @@ def make_handler(con, port: int, token: str = ""):
                         out["text"] = full_text(rid, arg("q"))
                 if r:
                     return self._json(out)
+            if url.path == "/api/index/status":
+                return self._json({k: job[k] for k in ("state", "done", "total", "error")})
             if url.path in ("/api/image", "/api/thumb") and rid is not None:
                 # Only ids that are in the index: there is no path parameter to abuse.
                 with lock:
@@ -170,17 +221,29 @@ def make_handler(con, port: int, token: str = ""):
         def do_POST(self):
             if not self._guard(True):
                 return
-            url = urlparse(self.path)
+            path = urlparse(self.path).path
             # A cross-site form can't send JSON, and needs the token anyway.
             if (self.headers.get("Content-Type", "").split(";")[0] != "application/json"
-                    or url.path != "/api/open"):
+                    or path not in ("/api/open", "/api/demo", "/api/index", "/api/index/cancel")):
                 return self._send(404, b"not found", "text/plain")
             try:
                 length = int(self.headers.get("Content-Length", "0"))
-                rid = json.loads(self.rfile.read(min(length, 4096)))["id"]
+                body = json.loads(self.rfile.read(min(length, 4096)) or b"{}")
+            except ValueError:
+                return self._json({"error": "bad request"}, 400)
+            if path == "/api/demo":
+                start_demo()
+                return self._json({"ok": True})
+            if path == "/api/index/cancel":
+                job["cancel"] = True
+                return self._json({"ok": True})
+            if path == "/api/index":
+                return self._start_index()
+            try:
+                rid = body["id"]
                 with lock:
                     r = row(rid) if isinstance(rid, int) else None
-            except (ValueError, KeyError, TypeError):
+            except (KeyError, TypeError):
                 return self._json({"error": "bad request"}, 400)
             if not r:
                 return self._send(404, b"not found", "text/plain")
@@ -188,6 +251,28 @@ def make_handler(con, port: int, token: str = ""):
                 open_folder(r[0])
             except OSError as e:
                 return self._json({"error": str(e)}, 500)
+            return self._json({"ok": True})
+
+        def _start_index(self) -> None:
+            if ctx["demo"]:
+                return self._json({"error": "indexing is off in demo mode"}, 409)
+            with lock:
+                folders = indexer.folders(con)
+                db_path = con.execute("PRAGMA database_list").fetchone()[2]
+            if not folders:
+                return self._json({"error": "No Screenshots folder found. Index one with: "
+                                   "snapfind index <folder>"}, 400)
+            if not job_lock.acquire(blocking=False):
+                return self._json({"error": "already running"}, 409)
+            job.update(state="running", done=0, total=0, error="", cancel=False)
+
+            def work():
+                try:
+                    run_index(db_path)
+                finally:
+                    job_lock.release()
+
+            threading.Thread(target=work, daemon=True).start()
             return self._json({"ok": True})
 
         def _static(self, path: str) -> None:
@@ -198,19 +283,23 @@ def make_handler(con, port: int, token: str = ""):
                 return self._send(200, target.read_bytes(), TYPES[target.suffix])
             return self._send(404, b"not found", "text/plain")
 
+    Handler.ctx, Handler.start_demo, Handler.cleanup = ctx, start_demo, cleanup
     return Handler
 
 
-def make_server(con, port: int, token: str = "") -> ThreadingHTTPServer:
-    srv = ThreadingHTTPServer(("127.0.0.1", port), make_handler(con, port, token))
-    # port 0 picks a free port; the handler needs the real one for the Host check
-    srv.RequestHandlerClass = make_handler(con, srv.server_address[1], token)
+def make_server(con, port: int, token: str = "", demo: bool = False) -> ThreadingHTTPServer:
+    handler = make_handler(con, port, token)
+    srv = ThreadingHTTPServer(("127.0.0.1", port), handler)
+    handler.ctx["port"] = srv.server_address[1]  # port 0 picks a free port; the Host check needs it
+    srv.cleanup = handler.cleanup
+    if demo:
+        handler.start_demo()
     return srv
 
 
-def serve(con, port: int = 8765, open_browser: bool = True) -> None:
+def serve(con, port: int = 8765, open_browser: bool = True, demo: bool = False) -> None:
     token = secrets.token_urlsafe(32)
-    server = make_server(con, port, token)
+    server = make_server(con, port, token, demo)
     url = f"http://127.0.0.1:{server.server_address[1]}/#t={token}"
     print(f"snapfind UI: {url}  (Ctrl+C stops)", file=sys.stderr)
     if open_browser:
@@ -221,3 +310,4 @@ def serve(con, port: int = 8765, open_browser: bool = True) -> None:
         pass
     finally:
         server.server_close()
+        server.cleanup()  # deletes the demo copy, if there was one

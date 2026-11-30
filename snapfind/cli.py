@@ -103,7 +103,7 @@ def cmd_watch(con, args) -> int:
 def cmd_ui(con, args) -> int:
     from snapfind import web
 
-    web.serve(con, args.port, open_browser=not args.no_open)
+    web.serve(con, args.port, open_browser=not args.no_open, demo=args.demo)
     return 0
 
 
@@ -161,6 +161,8 @@ def build_parser() -> argparse.ArgumentParser:
     s = sub.add_parser("ui", aliases=["serve"], help="local web UI on 127.0.0.1")
     s.add_argument("--port", type=int, default=8765)
     s.add_argument("--no-open", action="store_true", help="don't open the browser")
+    s.add_argument("--demo", action="store_true",
+                   help="try 24 made-up screenshots in a temp folder; your index stays closed")
     s.set_defaults(fn=cmd_ui)
 
     s = sub.add_parser("forget", help="remove a file or folder from the index and skip it")
@@ -189,11 +191,11 @@ def main(argv: list[str] | None = None) -> int:
         if hasattr(stream, "reconfigure"):
             stream.reconfigure(encoding="utf-8", errors="replace")
     args = build_parser().parse_args(default_to_search(sys.argv[1:] if argv is None else argv))
-    con = db.connect(args.db)
+    con = None if getattr(args, "demo", False) else db.connect(args.db)
     try:
         return args.fn(con, args)
     finally:
         try:
             con.close()
-        except Exception:
+        except Exception:  # also covers con being None in demo mode
             pass

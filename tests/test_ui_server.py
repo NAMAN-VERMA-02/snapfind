@@ -28,6 +28,7 @@ def server(tmp_path, monkeypatch):
     yield port, str(img), opened
     srv.shutdown()
     srv.server_close()
+    srv.cleanup()
     con.close()
 
 
@@ -123,3 +124,92 @@ def test_open_folder_only_for_indexed_ids(server):
     assert call(port, "/api/open", "POST", body={"path": "C:/"})[0] == 400
     assert call(port, "/api/open", "POST", body={"id": 1}, ctype="text/plain")[0] == 404
     assert opened == [path]
+
+
+def test_demo_and_index_endpoints_need_the_token(server):
+    port = server[0]
+    for path in ("/api/demo", "/api/index", "/api/index/cancel"):
+        assert call(port, path, "POST", token=None, body={})[0] == 403, path
+        assert call(port, path, "POST", token="wrong", body={})[0] == 403, path
+    assert call(port, "/api/index/status", token=None)[0] == 403
+
+
+def test_demo_runs_on_a_temp_copy_and_never_opens_the_real_index(tmp_path, monkeypatch):
+    real = tmp_path / "real" / "index.db"
+    monkeypatch.setattr(db, "default_path", lambda: real)
+    opened = []
+    real_connect = db.connect
+    monkeypatch.setattr(db, "connect", lambda p=None: opened.append(p) or real_connect(p))
+    monkeypatch.setattr(indexer, "default_folders", lambda: pytest.fail("scanned real folders"))
+    srv = web.make_server(None, 0, TOKEN, demo=True)
+    port = srv.server_address[1]
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    demo_dir = srv.RequestHandlerClass.ctx["dir"]
+    try:
+        state = json.loads(call(port, "/api/state")[1])
+        assert state["demo"] and state["count"] == 24
+        hits = json.loads(call(port, "/api/search?q=train+ticket&mode=keyword")[1])["hits"]
+        assert hits and str(demo_dir) in hits[0]["path"]
+        assert call(port, "/api/index", "POST", body={})[0] == 409  # no indexing in demo mode
+        assert not real.exists() and not real.parent.exists()
+        assert all(str(demo_dir) in str(p) for p in opened)
+    finally:
+        srv.shutdown()
+        srv.server_close()
+        srv.cleanup()
+    assert not demo_dir.exists()
+
+
+def test_demo_can_be_started_from_a_running_server(server):
+    port = server[0]
+    assert json.loads(call(port, "/api/state")[1])["demo"] is False
+    assert call(port, "/api/demo", "POST", body={})[0] == 200
+    state = json.loads(call(port, "/api/state")[1])
+    assert state["demo"] and state["count"] == 24
+    assert call(port, "/api/demo", "POST", body={})[0] == 200  # idempotent
+
+
+def test_cli_demo_does_not_connect_to_any_index(monkeypatch):
+    from snapfind import cli
+
+    served = {}
+    monkeypatch.setattr(db, "connect", lambda *a: pytest.fail("opened an index in demo mode"))
+    monkeypatch.setattr(web, "serve", lambda con, port, **kw: served.update(con=con, **kw))
+    assert cli.main(["ui", "--demo", "--no-open"]) == 0
+    assert served == {"con": None, "open_browser": False, "demo": True}
+
+
+def test_index_runs_in_the_background_one_at_a_time_and_cancels(server, monkeypatch, tmp_path):
+    port = server[0]
+    started, release = threading.Event(), threading.Event()
+
+    def fake_update(con, roots=None, limit=None, progress=None):
+        for i in range(1, 5):
+            progress(i, 4, 0.1)
+            started.set()
+            release.wait(5)
+        return {}
+
+    monkeypatch.setattr(indexer, "update", fake_update)
+    monkeypatch.setattr(indexer, "folders", lambda con: [tmp_path])
+    assert call(port, "/api/index", "POST", body={})[0] == 200
+    assert started.wait(5)
+    assert call(port, "/api/index", "POST", body={})[0] == 409  # one run at a time
+    status = json.loads(call(port, "/api/index/status")[1])
+    assert status["state"] == "running" and status["total"] == 4
+    assert call(port, "/api/index/cancel", "POST", body={})[0] == 200
+    release.set()
+    for _ in range(50):
+        status = json.loads(call(port, "/api/index/status")[1])
+        if status["state"] != "running":
+            break
+        threading.Event().wait(0.1)
+    assert status["state"] == "cancelled"
+    monkeypatch.setattr(indexer, "update", lambda con, progress=None, **kw: progress(2, 2, 0.1))
+    assert call(port, "/api/index", "POST", body={})[0] == 200  # a new run is allowed after
+
+
+def test_index_without_a_screenshots_folder_says_so(server, monkeypatch):
+    monkeypatch.setattr(indexer, "folders", lambda con: [])
+    status, body, _ = call(server[0], "/api/index", "POST", body={})
+    assert status == 400 and b"snapfind index <folder>" in body
