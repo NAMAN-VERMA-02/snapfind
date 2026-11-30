@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- `snapfind ui`: a redesigned local web UI (thumbnail contact sheet, side panel, token-protected API). `snapfind serve` still works as an alias.
+- `snapfind ui`: a redesigned local web UI (thumbnail contact sheet, side panel, token-protected API). `snapfind serve` still works as an alias. `snapfind ui --demo` runs it on 24 made-up screenshots in a temp folder; the empty state can load the demo or index your Screenshots folder, and a short tour explains the screen.
 
 ## 0.1.0 (2026-11-10)
 

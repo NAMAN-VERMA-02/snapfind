@@ -47,6 +47,7 @@ snapfind index D:\phone-export      # add another folder, e.g. an Android export
 snapfind "wifi password"            # search (shorthand for: snapfind search ...)
 snapfind "port already in use" --mode keyword -n 5
 snapfind ui                         # local web UI at http://127.0.0.1:8765 (also: snapfind serve)
+snapfind ui --demo                  # try the UI on 24 made-up screenshots in a temp folder, deleted on exit
 snapfind watch                      # keep indexing new screenshots as you take them
 snapfind forget D:\phone-export\private   # drop from the index and skip from now on
 ```
