@@ -1,3 +1,6 @@
+import { createTour } from "/tour.js";
+import { physical } from "/motion.js";
+
 const $ = (id) => document.getElementById(id);
 const esc = (s) => s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const marked = (s) => esc(s).replaceAll("\x02", "<mark>").replaceAll("\x03", "</mark>");
@@ -92,7 +95,7 @@ async function blobUrl(path) {
   return blobs.get(path);
 }
 
-const st = { q: "", mode: "hybrid", hits: [], recent: true, sel: null, count: 0, run: 0, abort: null, cur: null };
+const st = { demo: false, typing: false, q: "", mode: "hybrid", hits: [], recent: true, sel: null, count: 0, run: 0, abort: null, cur: null };
 
 const el = {
   q: $("q"), form: $("form"), sheet: $("sheet"), status: $("status"), notice: $("notice"),
@@ -100,7 +103,7 @@ const el = {
 };
 const modeInputs = [...document.querySelectorAll("input[name=mode]")];
 
-const RING = '<svg viewBox="0 0 46 32" aria-hidden="true"><path d="M9 19C5 9 18 3 29 4.5c11 1.6 13.5 11 5 18.5C26 30 9 29 6.5 19c-.8-4 2.500-8 7-10.500"/></svg>';
+const RING = '<svg viewBox="0 0 46 32" aria-hidden="true"><path transform="translate(3 0)" d="M9 19C5 9 18 3 29 4.5c11 1.6 13.5 11 5 18.5C26 30 9 29 6.5 19c-.8-4 2.500-8 7-10.500"/></svg>';
 
 function syncUrl() {
   const params = new URLSearchParams();
@@ -109,6 +112,80 @@ function syncUrl() {
   if (st.sel != null) params.set("sel", st.sel);
   history.replaceState(null, "", `${location.pathname}${params.size ? "?" + params : ""}${location.hash}`);
 }
+
+/* ---- focus mode: what you are using comes forward, the rest steps back ---- */
+const finderBlock = document.querySelector(".finder");
+const resultsBlock = $("main");
+let focusSrc = null;
+
+function focusOn(active, { near = [], src } = {}) {
+  clearFocus(true);
+  focusSrc = src;
+  document.body.classList.add("is-focus");
+  active?.classList.add("is-active");
+  near.forEach((n) => n.classList.add("is-near"));
+}
+function clearFocus(quiet) {
+  focusSrc = null;
+  document.body.classList.remove("is-focus");
+  document.querySelectorAll(".is-active, .is-near").forEach((n) => n.classList.remove("is-active", "is-near"));
+  return quiet;
+}
+function syncFocus() {
+  if (tour.open) return;
+  const panelOpen = !el.panel.hidden && !el.panel.classList.contains("out");
+  if (panelOpen) focusOn(el.panel, { near: [resultsBlock], src: "panel" });
+  else if (st.typing && document.activeElement === el.q && el.q.value.trim()) focusOn(finderBlock, { near: [resultsBlock], src: "search" });
+  else clearFocus();
+}
+// Clicking the dimmed part of the page ends focus mode (tour steps keep it until they end).
+document.addEventListener("pointerdown", (e) => {
+  if (!focusSrc || focusSrc === "tour" || e.target.closest(".is-active, .is-near, .top, .demo-banner, .tour-pop, .totop")) return;
+  if (focusSrc === "panel") closePanel(); else el.q.blur();
+});
+
+/* ---- tour ---- */
+const SEEN = "snapfind-tour-seen";
+const seen = () => { try { return localStorage.getItem(SEEN) === "1"; } catch { return true; } };
+const tour = createTour({
+  onFocus: (t) => focusOn(t.closest(".block"), { src: "tour" }),
+  onEnd: (done) => {
+    if (done) try { localStorage.setItem(SEEN, "1"); } catch { /* private mode: just show it again next time */ }
+    if (tourOpenedPanel && !el.panel.hidden) closePanel();
+    tourOpenedPanel = false;
+    clearFocus();
+    syncFocus();
+  },
+});
+let tourOpenedPanel = false;
+const wait = (ms) => new Promise((r) => setTimeout(r, reduced() ? 0 : ms));
+
+function tourSteps() {
+  const useIt = {
+    target: () => $("help"), title: "Use it on your own screenshots",
+    html: `Run <span class="mono">${esc(CMD)}</span> once, then <span class="mono">snapfind ui</span>. Everything stays on this machine.`,
+  };
+  if (!st.count) {
+    return [{
+      target: () => document.querySelector("#notice .btn.solid") || el.notice, title: "Start with demo data?",
+      body: "It loads 24 made-up screenshots into a temporary folder, so you can try a search before indexing your own. Nothing is saved.",
+      action: { label: "Load demo data", run: async () => { await startDemo(); tour.start(tourSteps()); } },
+    }, useIt];
+  }
+  return [
+    { target: () => el.q, title: "Type what you remember", body: "Words from the screenshot, or a rough idea of it. A month name such as december also matches the date." },
+    { target: () => $("modes"), title: "Pick how results are ranked", body: "Hybrid mixes exact words with meaning. Semantic finds paraphrases. Keyword wants the exact words." },
+    { target: () => el.sheet.querySelector(".frame[data-i]"), title: "Each result is a frame", body: "Matched words are marked in red, and frame 1 is the best match. Click a frame, or press Enter on it." },
+    {
+      target: () => (st.hits.length ? $("p-actions") : null), title: "Copy the path or open the folder",
+      body: "Copy path puts the file's location on your clipboard. Open folder shows it in Explorer. The full text found in the screenshot is below.",
+      before: async () => { if (el.panel.hidden && st.hits.length) { tourOpenedPanel = true; select(0); await wait(300); } },
+    },
+    { target: () => document.querySelector(".results > .block-head"), title: "Keep your hands on the keyboard", body: "/ jumps to search. Arrow keys move between frames, Enter opens one, Esc closes the panel." },
+    useIt,
+  ];
+}
+$("help").addEventListener("click", () => tour.start(tourSteps()));
 
 function setNotice(html) {
   el.notice.hidden = !html;
@@ -120,15 +197,70 @@ function commandBlock() {
     <button type="button" class="btn" data-copy="${esc(CMD)}"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="1.5"/><path d="M5 15V5.5A1.5 1.5 0 0 1 6.5 4H15"/></svg><span>Copy</span></button></div>`;
 }
 
+const ARROW = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg>';
+
 function showEmptyIndex() {
   el.sheet.replaceChildren();
   el.q.disabled = true;
-  modeInputs.forEach((i) => (i.disabled = true));
+  modeInputs.forEach((m) => (m.disabled = true));
   el.status.textContent = "";
   setNotice(`<h2>Nothing indexed yet</h2>
-    <p>Point snapfind at a folder of screenshots. It reads the text in each one, offline, and then you can search it here.</p>
-    ${commandBlock()}
-    <p style="margin-top:14px">Run it in a terminal, then reload this page.</p>`);
+    <p>snapfind reads the text in each screenshot, offline, so you can search it here. Try it on demo data first, or index your own Screenshots folder.</p>
+    <div class="empty-actions">
+      <button type="button" class="btn solid" id="demo-go"><span>Try it with demo data</span><i class="spin" aria-hidden="true"></i></button>
+      <button type="button" class="btn" id="index-go"><span>Index my Screenshots folder</span></button>
+    </div>
+    <div class="idx" id="idx" hidden>
+      <p id="idx-text" role="status" aria-live="polite">Starting…</p>
+      <progress id="idx-bar" max="1" value="0" aria-label="Indexing progress"></progress>
+      <button type="button" class="btn" id="idx-cancel">Cancel</button>
+    </div>
+    <p class="idx-err" id="idx-err" role="alert" hidden></p>
+    <p class="or">Or index a folder yourself, then reload:</p>
+    ${commandBlock()}`);
+}
+
+const post = (path, body = {}) => api(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+
+async function startDemo() {
+  await post("/api/demo");
+  await boot();
+}
+
+async function pollIndex() {
+  const txt = $("idx-text"), bar = $("idx-bar");
+  if (!txt) return; // the page moved on
+  const s = await (await api("/api/index/status")).json();
+  if (s.state === "running") {
+    txt.textContent = s.total ? `${s.done} of ${s.total}` : "Looking for screenshots…";
+    bar.max = s.total || 1;
+    bar.value = s.done;
+    return setTimeout(() => pollIndex().catch(showError), 600);
+  }
+  if (s.state === "error") {
+    $("idx").hidden = true;
+    $("index-go").disabled = false;
+    $("idx-err").hidden = false;
+    $("idx-err").textContent = `Indexing stopped: ${s.error}`;
+    return;
+  }
+  await boot(); // done or cancelled: show whatever was indexed
+}
+
+async function startIndex() {
+  const btn = $("index-go");
+  $("idx-err").hidden = true;
+  btn.disabled = true;
+  try {
+    await post("/api/index");
+  } catch (e) {
+    btn.disabled = false;
+    $("idx-err").hidden = false;
+    $("idx-err").textContent = e.message === "auth" ? "The access token is out of date." : e.message;
+    return;
+  }
+  $("idx").hidden = false;
+  pollIndex().catch(showError);
 }
 
 function showError(e) {
@@ -215,8 +347,8 @@ async function search() {
     st.recent = !q;
     if (!data.hits.length) return noResults(q);
     tween(el.status, data.hits.length, q
-      ? (n) => `${n} result${n === 1 ? "" : "s"} in ${data.ms} ms`
-      : (n) => `Newest ${n} of ${st.count} indexed`);
+      ? (n) => `${n} in ${data.ms} ms`
+      : (n) => `Newest ${n} of ${st.count}`);
     await render(data.hits, run, vt);
   } catch (e) {
     if (e.name !== "AbortError") showError(e);
@@ -248,6 +380,7 @@ async function select(i) {
   clearTimeout(panelTimer);
   el.panel.classList.remove("out");
   el.panel.hidden = false;
+  syncFocus();
   $("p-name").textContent = h.name;
   $("p-path").textContent = h.path;
   $("p-date").textContent = h.date;
@@ -283,6 +416,7 @@ function closePanel() {
     panelTimer = setTimeout(() => { el.panel.hidden = true; el.panel.classList.remove("out"); }, 120);
   }
   markSelected();
+  syncFocus();
   b?.focus();
 }
 
@@ -348,7 +482,16 @@ el.sheet.addEventListener("keydown", (e) => {
   next.focus();
 });
 
-el.notice.addEventListener("click", (e) => {
+el.notice.addEventListener("click", async (e) => {
+  const go = e.target.closest("#demo-go, #index-go, #idx-cancel");
+  if (go?.id === "demo-go") {
+    go.disabled = true;
+    go.classList.add("loading");
+    try { await startDemo(); } catch (err) { showError(err); }
+    return;
+  }
+  if (go?.id === "index-go") return startIndex();
+  if (go?.id === "idx-cancel") { go.disabled = true; return void post("/api/index/cancel"); }
   const c = e.target.closest("[data-copy]");
   if (c) copyText(c.dataset.copy, (m) => (c.querySelector("span").textContent = m));
   const m = e.target.closest("[data-mode]");
@@ -366,7 +509,8 @@ modeInputs.forEach((i) => i.addEventListener("change", () => setMode(i.value, tr
 
 el.form.addEventListener("submit", (e) => { e.preventDefault(); clearTimeout(debounce); search(); });
 let debounce;
-el.q.addEventListener("input", () => { clearTimeout(debounce); debounce = setTimeout(search, 350); });
+el.q.addEventListener("input", () => { st.typing = true; syncFocus(); clearTimeout(debounce); debounce = setTimeout(search, 350); });
+el.q.addEventListener("blur", () => { st.typing = false; syncFocus(); });
 
 document.addEventListener("keydown", (e) => {
   const typing = e.target.matches("input[type=search]");
@@ -401,7 +545,56 @@ toTop.addEventListener("click", () => {
   el.q.focus({ preventScroll: true });
 });
 
+/* ---- welcome hero: only before there is real data, or in demo ---- */
+function hero(s) {
+  const h = $("hero"), a = $("hero-a"), b = $("hero-b");
+  h.hidden = !!s.count && !s.demo;
+  a.disabled = false;
+  a.classList.remove("loading");
+  a.querySelector("span").textContent = s.demo ? "Search the demo" : "Try it with demo data";
+  b.querySelector("span").textContent = s.demo ? "Use my data" : "Index my Screenshots folder";
+  $("hero-line").textContent = s.demo
+    ? "24 sample screenshots are loaded. Search them the way you would search your own."
+    : "Find any screenshot by the words in it. Offline, on your own PC.";
+}
+$("hero-a").addEventListener("click", async (e) => {
+  const a = e.currentTarget;
+  if (st.demo) {
+    if (!el.q.value) el.q.value = "train ticket december";
+    el.q.focus();
+    return search();
+  }
+  a.disabled = true;
+  a.classList.add("loading");
+  try { await startDemo(); } catch (err) { showError(err); }
+});
+$("hero-b").addEventListener("click", () => {
+  if (st.demo) return $("use-mine").click();
+  startIndex();
+  $("idx")?.scrollIntoView({ behavior: reduced() ? "auto" : "smooth", block: "center" });
+});
+
 /* ---- start ---- */
+async function boot() {
+  const s = await (await api("/api/state")).json();
+  st.count = s.count;
+  st.demo = s.demo;
+  $("demo-banner").hidden = !s.demo;
+  hero(s);
+  if (s.count) tween(el.count, s.count, (n) => `${n} screenshot${n === 1 ? "" : "s"} indexed`);
+  else el.count.textContent = "";
+  el.q.disabled = false;
+  modeInputs.forEach((m) => (m.disabled = false));
+  if (!s.count) return showEmptyIndex();
+  setNotice("");
+  search();
+}
+
+$("use-mine").addEventListener("click", () => {
+  const list = tourSteps();
+  tour.start(list, list.length - 1);
+});
+
 async function init() {
   const p = new URLSearchParams(location.search);
   setMode(["hybrid", "semantic", "keyword"].includes(p.get("mode")) ? p.get("mode") : "hybrid", false);
@@ -409,11 +602,9 @@ async function init() {
   st.sel = /^\d+$/.test(p.get("sel") || "") ? Number(p.get("sel")) : null;
   if (!token) return showError(new ApiError("auth"));
   try {
-    const s = await (await api("/api/state")).json();
-    st.count = s.count;
-    if (s.count) tween(el.count, s.count, (n) => `${n} screenshot${n === 1 ? "" : "s"} indexed`);
-    if (!s.count) return showEmptyIndex();
-    search();
+    await boot();
+    if (p.get("tour") !== "off" && !seen()) setTimeout(() => tour.start(tourSteps()), 900);
   } catch (e) { showError(e); }
 }
+physical();
 init();
