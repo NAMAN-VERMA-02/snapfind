@@ -125,8 +125,23 @@ The laptop run happened while several other heavy jobs had the CPU pinned and th
 The index (`%LOCALAPPDATA%\snapfind\index.db`) holds the text of your screenshots in plain SQLite. That's the same exposure as the screenshots themselves, but easier to search, so treat it like them.
 `snapfind forget PATH`, `--exclude GLOB` and `snapfind reset` remove things. The web UI (`snapfind ui`) listens only on 127.0.0.1, requires a random per-run token on every API call, rejects other `Host` headers (which blocks DNS rebinding), loads no external fonts or scripts, and serves images only by their index id, never by path. "Open folder" works only for paths in the index.
 
+## Compared with other tools
+
+Checked in December 2026 against each project's own README:
+
+| | finds by | network | form |
+|---|---|---|---|
+| **snapfind** | the words on screen *and* their meaning | none, models ship in the package | Python CLI + local web UI |
+| [gyotaku](https://github.com/xevrion/gyotaku) | the words on screen (every query word must appear); optional picture search with CLIP | downloads its models once | native app with a hotkey window (Linux, Windows, Apple Silicon macOS) |
+| [shotext](https://crates.io/crates/shotext) | the words on screen (Tesseract + Tantivy) | none after you install Tesseract | Rust CLI |
+| Windows Recall, [OpenRecall](https://github.com/openrecall/openrecall) | screen history | none | records your screen continuously |
+
+If you remember the exact words and want a fast native window, gyotaku is the more polished app.
+snapfind is for the case where you remember what the screenshot *meant*, such as "is my train seat confirmed" for an SMS that says `CNF B2 34`, and it publishes how often that works (see Results).
+
 ## Limitations
 
+- The first index is slow on a weak CPU: 9.7 h for 2,013 real screenshots on a busy i3 laptop (see Results). It goes newest first and can resume.
 - English (and Chinese) text. Hindi in Devanagari script isn't recognised yet; Hinglish typed in Roman script is.
 - No HEIC. You need Python (no .exe yet).
 - Vectors are searched by brute force: fine up to about 100k screenshots.
