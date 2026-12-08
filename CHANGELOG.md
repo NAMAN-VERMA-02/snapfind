@@ -1,8 +1,12 @@
 # Changelog
 
-## Unreleased
+## 0.1.1 (2026-12-09)
 
 - `snapfind ui`: a redesigned local web UI (thumbnail contact sheet, side panel, token-protected API). `snapfind serve` still works as an alias. `snapfind ui --demo` runs it on 24 made-up screenshots in a temp folder; the empty state can load the demo or index your Screenshots folder, and a short tour explains the screen.
+- README: speed on a real Screenshots folder (2,013 files) and a scale test with those files as distractors.
+
+### Fixed
+- On Windows, a POST rejected with 403 reset the connection, because the server replied before reading the body, so the client saw WinError 10053 instead of the 403 (#12).
 
 ## 0.1.0 (2026-11-10)
 
