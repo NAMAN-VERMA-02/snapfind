@@ -219,6 +219,13 @@ def make_handler(con, port: int, token: str = ""):
             return self._send(404, b"not found", "text/plain")
 
         def do_POST(self):
+            # Read the body before any reply, even a 403: closing with unread bytes in the
+            # socket makes Windows reset the connection, and the client sees an error, not the 403.
+            try:
+                length = int(self.headers.get("Content-Length", "0"))
+            except ValueError:
+                length = -1
+            raw = self.rfile.read(min(length, 4096)) if length > 0 else b""
             if not self._guard(True):
                 return
             path = urlparse(self.path).path
@@ -227,8 +234,9 @@ def make_handler(con, port: int, token: str = ""):
                     or path not in ("/api/open", "/api/demo", "/api/index", "/api/index/cancel")):
                 return self._send(404, b"not found", "text/plain")
             try:
-                length = int(self.headers.get("Content-Length", "0"))
-                body = json.loads(self.rfile.read(min(length, 4096)) or b"{}")
+                if length < 0:
+                    raise ValueError
+                body = json.loads(raw or b"{}")
             except ValueError:
                 return self._json({"error": "bad request"}, 400)
             if path == "/api/demo":
