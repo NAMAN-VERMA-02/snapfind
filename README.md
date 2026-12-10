@@ -57,6 +57,9 @@ Every search first indexes up to 20 new screenshots, so `watch` is optional.
 
 ## How it works
 
+![snapfind pipeline drawn as a circuit board: Screenshot → RapidOCR → RRF fusion → Results](docs/pipeline.svg)
+
+
 ```
 screenshot ─► RapidOCR (PP-OCRv6, ONNX) ─► text ─┬─► SQLite FTS5 (BM25, porter stemming)
                                                  └─► MiniLM-L6 int8 vectors (64-word chunks)
